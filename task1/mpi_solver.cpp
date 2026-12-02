@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
-#include <limits>
-#include <stdexcept>
 
 LocalGrid::LocalGrid(int m, int n, MPI_Comm world) : M(m), N(n) {
     MPI_Comm_size(world,&processes);
@@ -25,11 +23,7 @@ LocalGrid::LocalGrid(int m, int n, MPI_Comm world) : M(m), N(n) {
     y0 = yr.first;
     nx = xr.count;
     ny = yr.count;
-    long long slots = (static_cast<long long>(nx)+2)*(static_cast<long long>(ny)+2);
-    if (slots > std::numeric_limits<int>::max())
-        throw std::invalid_argument("local halo buffer is too large");
     size = nx*ny;
-    stride = nx+2;
     hx = 5.0/M;
     hy = 5.0/N;
     double h = std::max(hx,hy);
@@ -39,7 +33,10 @@ LocalGrid::LocalGrid(int m, int n, MPI_Comm world) : M(m), N(n) {
     diag.resize(size);
     inv_diag.resize(size);
     b.resize(size);
-    halo.assign(static_cast<std::size_t>(slots),0);
+    halo_left.assign(ny,0);
+    halo_right.assign(ny,0);
+    halo_down.assign(nx,0);
+    halo_up.assign(nx,0);
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
@@ -50,7 +47,7 @@ LocalGrid::LocalGrid(int m, int n, MPI_Comm world) : M(m), N(n) {
             inv_diag[k] = 1.0/diag[k];
         }
     }
-    MPI_Type_vector(ny,1,stride,MPI_DOUBLE,&column);
+    MPI_Type_vector(ny,1,nx,MPI_DOUBLE,&column);
     MPI_Type_commit(&column);
 }
 
@@ -60,34 +57,22 @@ LocalGrid::~LocalGrid() {
     MPI_Comm_free(&comm);
 }
 
-void exchange(LocalGrid &g) {
-    std::vector<double> &v = g.halo;
-    int s = g.stride;
-    PHASE_START(border_start);
-    for (int j = 1; j <= g.ny; ++j) {
-        v[j*s] = 0;
-        v[j*s+g.nx+1] = 0;
-    }
-    for (int i = 1; i <= g.nx; ++i) {
-        v[i] = 0;
-        v[(g.ny+1)*s+i] = 0;
-    }
-    PHASE_END(border_start,borders);
+namespace {
+void exchange(LocalGrid &g, const std::vector<double> &v) {
     PHASE_START(x_start);
-    MPI_Sendrecv(&v[s+1],1,g.column,g.left,10,
-                 &v[s+g.nx+1],1,g.column,g.right,10,g.comm,MPI_STATUS_IGNORE);
-    MPI_Sendrecv(&v[s+g.nx],1,g.column,g.right,11,
-                 &v[s],1,g.column,g.left,11,g.comm,MPI_STATUS_IGNORE);
+    MPI_Sendrecv(v.data(),1,g.column,g.left,10,
+                 g.halo_right.data(),g.ny,MPI_DOUBLE,g.right,10,g.comm,MPI_STATUS_IGNORE);
+    MPI_Sendrecv(v.data()+g.nx-1,1,g.column,g.right,11,
+                 g.halo_left.data(),g.ny,MPI_DOUBLE,g.left,11,g.comm,MPI_STATUS_IGNORE);
     PHASE_END(x_start,exchange_x);
     PHASE_START(y_start);
-    MPI_Sendrecv(&v[s+1],g.nx,MPI_DOUBLE,g.down,12,
-                 &v[(g.ny+1)*s+1],g.nx,MPI_DOUBLE,g.up,12,g.comm,MPI_STATUS_IGNORE);
-    MPI_Sendrecv(&v[g.ny*s+1],g.nx,MPI_DOUBLE,g.up,13,
-                 &v[1],g.nx,MPI_DOUBLE,g.down,13,g.comm,MPI_STATUS_IGNORE);
+    MPI_Sendrecv(v.data(),g.nx,MPI_DOUBLE,g.down,12,
+                 g.halo_up.data(),g.nx,MPI_DOUBLE,g.up,12,g.comm,MPI_STATUS_IGNORE);
+    MPI_Sendrecv(v.data()+g.size-g.nx,g.nx,MPI_DOUBLE,g.up,13,
+                 g.halo_down.data(),g.nx,MPI_DOUBLE,g.down,13,g.comm,MPI_STATUS_IGNORE);
     PHASE_END(y_start,exchange_y);
 }
 
-namespace {
 struct LocalStencil {
     LocalGrid &g;
     int nx, ny;
@@ -114,25 +99,16 @@ struct LocalStencil {
     }
 
     void prepare(const std::vector<double> &v) const {
-        PHASE_START(pack_start);
-#ifdef _OPENMP
-#pragma omp for schedule(static)
-#endif
-        for (int j = 0; j < ny; ++j)
-            for (int i = 0; i < nx; ++i)
-                g.halo[(j+1)*g.stride+i+1] = v[j*nx+i];
-        PHASE_END(pack_start,pack);
-        once([&] { exchange(g); });
+        once([&] { exchange(g,v); });
     }
 
     double value(const std::vector<double> &v, int i, int j) const {
         int k = j*nx+i;
-        int c = (j+1)*g.stride+i+1;
         double s = g.diag[k]*v[k];
-        s -= cx*g.halo[c-1];
-        s -= cx*g.halo[c+1];
-        s -= cy*g.halo[c-g.stride];
-        s -= cy*g.halo[c+g.stride];
+        s -= cx*(i == 0 ? g.halo_left[j] : v[k-1]);
+        s -= cx*(i+1 == nx ? g.halo_right[j] : v[k+1]);
+        s -= cy*(j == 0 ? g.halo_down[i] : v[k-nx]);
+        s -= cy*(j+1 == ny ? g.halo_up[i] : v[k+nx]);
         return s;
     }
 };

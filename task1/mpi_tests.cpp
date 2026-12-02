@@ -54,12 +54,21 @@ void check_grid(int M, int N) {
     for (int j = 0; j < g.ny; ++j)
         for (int i = 0; i < g.nx; ++i)
             v[j*g.nx+i] = std::sin(pi*(g.x0+i)/M)*std::sin(pi*(g.y0+j)/N);
-    std::fill(g.halo.begin(),g.halo.end(),123456);
     apply_A(g,v,av);
     for (int k = 0; k < g.size; ++k) {
         double expected = (lambda+g.q[k])*v[k];
         check(std::isfinite(av[k]) && std::abs(av[k]-expected) <= 1e-10*(1+std::abs(expected)),
               "MPI stencil or halo exchange");
+    }
+    apply_A(g,one,av);
+    for (int j = 0; j < g.ny; ++j) {
+        for (int i = 0; i < g.nx; ++i) {
+            int x = g.x0+i, y = g.y0+j, k = j*g.nx+i;
+            double expected = g.q[k] + ((x == 1) + (x == M-1))/(g.hx*g.hx)
+                                     + ((y == 1) + (y == N-1))/(g.hy*g.hy);
+            check(std::abs(av[k]-expected) <= 1e-10*(1+std::abs(expected)),
+                  "stale halo after changing the input vector");
+        }
     }
     double total = (M-1)*(N-1)*g.hx*g.hy;
     check(std::abs(dot(g,one,one)-total) < 1e-11,"global dot counts halo or loses nodes");

@@ -7,13 +7,14 @@
 
 struct LocalGrid {
     int M, N, rank, processes, px, py, cx, cy;
-    int nx, ny, x0, y0, size, stride;
+    int nx, ny, x0, y0, size;
     int left, right, down, up;
     double hx, hy, eps;
     Range xr, yr;
     MPI_Comm comm;
     MPI_Datatype column;
-    std::vector<double> theta, q, diag, inv_diag, b, halo;
+    std::vector<double> theta, q, diag, inv_diag, b;
+    std::vector<double> halo_left, halo_right, halo_down, halo_up;
 
     LocalGrid(int m, int n, MPI_Comm world);
     ~LocalGrid();
@@ -21,7 +22,6 @@ struct LocalGrid {
     LocalGrid &operator=(const LocalGrid &) = delete;
 };
 
-void exchange(LocalGrid &g);
 void apply_A(LocalGrid &g, const std::vector<double> &v, std::vector<double> &out);
 double dot(const LocalGrid &g, const std::vector<double> &a,
            const std::vector<double> &b);
