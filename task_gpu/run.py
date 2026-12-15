@@ -2,6 +2,7 @@ from __future__ import print_function
 import os
 import subprocess
 import sys
+import time
 
 
 groups = {
@@ -59,6 +60,21 @@ def check_binding(prefix, rows, threads, gpu):
         raise ValueError('Expected distinct devices on one host: ' + prefix)
 
 
+def launch_gpu2(cmd):
+    for delay in (2, 5, None):
+        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output, _ = process.communicate()
+        getattr(sys.stdout, 'buffer', sys.stdout).write(output)
+        if process.returncode == 0:
+            return
+        busy = any(stage + b': all CUDA-capable devices are busy or unavailable' in output
+                   for stage in (b'Select GPU', b'Initialize CUDA'))
+        if not busy or delay is None:
+            raise subprocess.CalledProcessError(process.returncode, cmd, output)
+        print('CUDA busy, retrying this case in %d s' % delay)
+        time.sleep(delay)
+
+
 def run_case(config, shape, folder, arch, extra):
     version, p, threads = config
     m, n, steps = shape
@@ -77,7 +93,10 @@ def run_case(config, shape, folder, arch, extra):
     if steps:
         args += ['--steps', str(steps)]
     print('Running', os.path.basename(folder), version, m, n, 'steps', steps, 'P', p, 'T', threads)
-    subprocess.check_call(launch + args)
+    if version == 'gpu2':
+        launch_gpu2(launch + args)
+    else:
+        subprocess.check_call(launch + args)
     rows = [read_rank(prefix + '_rank%d.txt' % i) for i in range(p)]
     check_binding(prefix, rows, threads, gpu)
     profile = '--profile' in extra
