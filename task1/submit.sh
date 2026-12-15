@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
-    echo "Usage: bash submit.sh seq|omp|mpi|hybrid|mpi1|mpi-profile" >&2
+    echo "Usage: bash submit.sh seq|omp|mpi|hybrid|mpi1|mpi-profile|mpi-control" >&2
     exit 1
 fi
 mode=$1
@@ -10,7 +10,7 @@ case "$mode" in
     seq|mpi1) p=1; cores=1; span='span[hosts=1]' ;;
     omp) p=1; cores=16; span='span[hosts=1]' ;;
     mpi-profile) p=16; cores=1; span='span[hosts=1]' ;;
-    mpi) p=32; cores=1; span='span[ptile=16]' ;;
+    mpi|mpi-control) p=32; cores=1; span='span[ptile=16]' ;;
     hybrid) p=4; cores=8; span='span[ptile=2]' ;;
     *) echo "Unknown mode: $mode" >&2; exit 1 ;;
 esac
@@ -24,11 +24,14 @@ fi
 case "$mode" in
     omp) programs=(seq omp) ;;
     mpi1) programs=(seq mpi) ;;
+    mpi-control) programs=(seq mpi mpi-old mpi-profile mpi-old-profile) ;;
     *) programs=("$mode") ;;
 esac
 for program in "${programs[@]}"; do
     if [ ! -x "build/poisson_$program" ]; then
-        echo "Run make $program first" >&2
+        target=$program
+        if [ "$mode" = mpi-control ]; then target=mpi-control; fi
+        echo "Run make $target first" >&2
         exit 1
     fi
 done

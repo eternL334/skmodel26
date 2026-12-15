@@ -20,6 +20,19 @@ unset TASK1_SKIP_FIELD TASK1_PIN_CPU
     lscpu -p=CPU,CORE,SOCKET,NODE
 } > "$out/environment.txt"
 
+if [[ $mode = mpi-control || $mode = mpi-profile || $mode = mpi1 ]]; then
+    python_cmd=python3
+    if ! command -v python3 >/dev/null; then python_cmd=python; fi
+fi
+
+if [ "$mode" = mpi-control ]; then
+    export LC_ALL=C
+    "$python_cmd" -u mpi_control.py "$out"
+    tar -czf "$out/mpi-control.tar.gz" -C "$out" environment.txt timings.txt placement.txt run{1..5}
+    echo "Archive: $out/mpi-control.tar.gz"
+    exit 0
+fi
+
 cases=()
 case "$mode" in
     seq)
@@ -134,8 +147,6 @@ if [ "$mode" = omp ]; then
 fi
 
 if [[ $mode = mpi-profile || ( $mode = mpi1 && -f report/measurements.json ) ]]; then
-    python_cmd=python3
-    if ! command -v python3 >/dev/null; then python_cmd=python; fi
     if [[ $mode = mpi-profile ]]; then
         "$python_cmd" mpi_phase_summary.py "$out" | tee "$out/phase_summary.txt"
         tar -czf "$out/mpi-phases.tar.gz" -C "$out" environment.txt timings.txt phase_summary.txt rank_phases.txt run{1..5}

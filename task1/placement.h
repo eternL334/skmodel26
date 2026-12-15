@@ -29,9 +29,10 @@ inline int measure_team(int rank) {
     if (record && gethostname(host,sizeof(host)-1) != 0)
         throw std::runtime_error("cannot read hostname");
     const char *pin = std::getenv("TASK1_PIN_CPU");
+    bool lowest = pin && std::string(pin) == "lowest";
     int target = -1;
     if (pin && threads != 1) throw std::runtime_error("control run requires one thread");
-    if (pin && std::string(pin) != "first") {
+    if (pin && !lowest && std::string(pin) != "first") {
         char *end;
         long id = std::strtol(pin,&end,10);
         if (end == pin || *end || id < 0 || id >= CPU_SETSIZE)
@@ -57,6 +58,10 @@ inline int measure_team(int rank) {
             bool ok = sched_getaffinity(0,sizeof(mask),&mask) == 0;
             if (pin && ok) {
                 int cpu = target < 0 ? sched_getcpu() : target;
+                if (lowest) {
+                    cpu = 0;
+                    while (cpu < CPU_SETSIZE && !CPU_ISSET(cpu,&mask)) ++cpu;
+                }
                 ok = cpu >= 0 && cpu < CPU_SETSIZE && CPU_ISSET(cpu,&mask);
                 if (ok) {
                     CPU_ZERO(&mask);
@@ -76,7 +81,18 @@ inline int measure_team(int rank) {
                     first = false;
                     line << i;
                 }
-                rows[thread] = line.str();
+                if (lowest) {
+                    std::ostringstream path;
+                    path << "/sys/devices/system/cpu/cpu" << cpu << "/topology/";
+                    std::ifstream socket_file((path.str()+"physical_package_id").c_str());
+                    std::ifstream core_file((path.str()+"core_id").c_str());
+                    int socket, core;
+                    if (socket_file >> socket && core_file >> core)
+                        line << ' ' << socket << ' ' << core;
+                    else
+                        ok = false;
+                }
+                if (ok) rows[thread] = line.str();
             }
         }
 #endif
@@ -85,7 +101,11 @@ inline int measure_team(int rank) {
         std::ostringstream name;
         name << prefix << "_rank" << rank << "_placement.txt";
         std::ofstream file(name.str().c_str());
-        file << "host rank thread cpu allowed_cpus\n";
+        file << "host rank thread cpu allowed_cpus";
+#ifdef __linux__
+        if (lowest) file << " socket core";
+#endif
+        file << '\n';
         for (int t = 0; t < threads; ++t) {
             if (rows[t].empty()) throw std::runtime_error("cannot read or set Linux thread affinity");
             file << rows[t] << '\n';
