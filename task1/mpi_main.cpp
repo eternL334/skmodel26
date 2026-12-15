@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unistd.h>
 
 template <class T>
 T number(const char *s) {
@@ -74,19 +75,13 @@ void save_profile(const LocalGrid &g, const Result &r, double seconds,
 }
 #endif
 
-int main(int argc, char **argv) {
-    int required = MPI_THREAD_SINGLE, provided;
-#ifdef _OPENMP
-    required = MPI_THREAD_FUNNELED;
-#endif
-    MPI_Init_thread(&argc,&argv,required,&provided);
+int run_solver(int argc, char **argv, MPI_Comm comm, int required, int provided) {
     int rank, processes;
-    MPI_Comm_rank(MPI_COMM_WORLD,&rank);
-    MPI_Comm_size(MPI_COMM_WORLD,&processes);
+    MPI_Comm_rank(comm,&rank);
+    MPI_Comm_size(comm,&processes);
     if (argc < 3 || argc > 5) {
         if (rank == 0)
             std::cerr << "Usage: " << argv[0] << " M N [delta] [output_prefix]\n";
-        MPI_Finalize();
         return 1;
     }
     int status = 0;
@@ -98,8 +93,8 @@ int main(int argc, char **argv) {
         openmp = 1;
 #endif
         int threads = measure_team(rank), threads_min, threads_max;
-        MPI_Allreduce(&threads,&threads_min,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD);
-        MPI_Allreduce(&threads,&threads_max,1,MPI_INT,MPI_MAX,MPI_COMM_WORLD);
+        MPI_Allreduce(&threads,&threads_min,1,MPI_INT,MPI_MIN,comm);
+        MPI_Allreduce(&threads,&threads_max,1,MPI_INT,MPI_MAX,comm);
         int M = number<int>(argv[1]), N = number<int>(argv[2]);
         double delta = argc > 3 ? number<double>(argv[3]) : 1e-8;
         if (!std::isfinite(delta) || delta <= 0)
@@ -109,7 +104,7 @@ int main(int argc, char **argv) {
         if (openmp) name << "_hybrid" << processes << "_t" << threads;
         else name << "_mpi" << processes;
         std::string prefix = argc > 4 ? argv[4] : name.str();
-        LocalGrid g(M,N,MPI_COMM_WORLD);
+        LocalGrid g(M,N,comm);
         MPI_Barrier(g.comm);
         double start = MPI_Wtime();
         Result r = solve(g,delta);
@@ -155,6 +150,44 @@ int main(int argc, char **argv) {
         std::cerr << "Rank " << rank << ": " << e.what() << '\n';
         MPI_Abort(MPI_COMM_WORLD,1);
         return 1;
+    }
+    return status;
+}
+
+int main(int argc, char **argv) {
+    int required = MPI_THREAD_SINGLE, provided;
+#ifdef _OPENMP
+    required = MPI_THREAD_FUNNELED;
+#endif
+    MPI_Init_thread(&argc,&argv,required,&provided);
+    MPI_Comm comm = MPI_COMM_WORLD;
+    bool split = std::getenv("TASK1_SPLIT_8_8") != 0;
+    if (split) {
+        int rank, size;
+        MPI_Comm_rank(MPI_COMM_WORLD,&rank);
+        MPI_Comm_size(MPI_COMM_WORLD,&size);
+        if (size != 32) {
+            if (rank == 0) std::cerr << "8+8 control requires 32 ranks\n";
+            MPI_Finalize();
+            return 1;
+        }
+        int color = rank%16 < 8 ? 0 : MPI_UNDEFINED;
+        MPI_Comm_split(MPI_COMM_WORLD,color,rank,&comm);
+    }
+
+    int status = 0;
+    if (comm != MPI_COMM_NULL) {
+        status = run_solver(argc,argv,comm,required,provided);
+        if (split) MPI_Comm_free(&comm);
+    }
+    if (split) {
+        MPI_Request done;
+        MPI_Ibarrier(MPI_COMM_WORLD,&done);
+        int finished = 0;
+        while (!finished) {
+            MPI_Test(&done,&finished,MPI_STATUS_IGNORE);
+            if (!finished) usleep(20000);
+        }
     }
     MPI_Finalize();
     return status;

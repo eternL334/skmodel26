@@ -20,16 +20,23 @@ def placement(prefix, p):
     return ranks
 
 
-def solve(prefix, binary, m, n, p, flags):
-    cmd = ['mpiexec', '-n', str(p)] + flags + [
-        'env', 'OMP_NUM_THREADS=1', 'TASK1_PIN_CPU=lowest', 'TASK1_PLACEMENT=' + prefix]
+def solve(prefix, binary, m, n, p, hosts=None, split=False):
+    cmd = ['mpiexec', '-n', str(32 if split else p)]
+    if hosts:
+        cmd += ['--host', hosts]
+    cmd += ['env', 'OMP_NUM_THREADS=1', 'TASK1_PIN_CPU=lowest', 'TASK1_PLACEMENT=' + prefix]
+    if split:
+        cmd.append('TASK1_SPLIT_8_8=1')
     if m != 80 or binary != 'mpi':
         cmd.append('TASK1_SKIP_FIELD=1')
     cmd += [os.path.abspath('build/poisson_' + binary), str(m), str(n), '1e-8', prefix]
     with open(prefix + '_summary.txt', 'w') as f:
         subprocess.check_call(cmd, stdout=f)
     with open(prefix + '_summary.txt') as f:
-        info = dict(line.split(None, 1) for line in f if line.strip())
+        fields = [line.split() for line in f]
+        info = dict(row for row in fields if len(row) == 2)
+    if 'seconds' not in info:
+        raise ValueError('No solver time in ' + prefix + '_summary.txt')
     seconds = float(info['seconds'])
     if ((int(info['M']), int(info['N'])) != (m, n) or
             int(info['converged']) != 1 or int(info['restarts']) != 0 or
@@ -43,7 +50,7 @@ def solve(prefix, binary, m, n, p, flags):
 
 
 def probe(folder):
-    _, all_ranks = solve(os.path.join(folder, 'probe32'), 'mpi', 80, 80, 32, [])
+    _, all_ranks = solve(os.path.join(folder, 'probe32'), 'mpi', 80, 80, 32)
     hosts = Counter(row[0] for row in all_ranks)
     if sorted(hosts.values()) != [16, 16]:
         raise ValueError('Expected two nodes with 16 ranks each: %s' % hosts)
@@ -51,18 +58,22 @@ def probe(folder):
     second = next(host for host in hosts if host != first)
     if [row[0] for row in all_ranks] != [first]*16 + [second]*16:
         raise ValueError('Expected consecutive ranks on each node')
-    expected = all_ranks[:8] + all_ranks[16:24]
-    options = [['--map-by', 'ppr:8:node'], ['--host', first + ':8,' + second + ':8'],
-               ['--map-by', 'node', '--rank-by', 'slot']]
-    for i, flags in enumerate(options):
-        try:
-            _, ranks = solve(os.path.join(folder, 'probe16_%d' % i), 'mpi', 80, 80, 16, flags)
-            if ranks == expected:
-                print('Verified 8+8:', ' '.join(flags))
-                return all_ranks, expected, flags
-        except (subprocess.CalledProcessError, ValueError, IOError, KeyError) as error:
-            print('Mapping probe failed:', flags, error)
-    raise ValueError('Cannot reproduce the first eight cores on both nodes')
+    expected_hosts = [first]*8 + [second]*8
+    direct = {'hosts': ','.join(expected_hosts)}
+    try:
+        _, ranks = solve(os.path.join(folder, 'probe16_hosts'), 'mpi', 80, 80, 16, **direct)
+        if [row[0] for row in ranks] == expected_hosts and set(ranks) <= set(all_ranks):
+            print('Verified 8+8 with 16 launched ranks')
+            return all_ranks, ranks, direct
+        print('Direct placement:', ranks)
+    except (subprocess.CalledProcessError, ValueError, IOError, KeyError, StopIteration) as error:
+        print('Direct placement failed:', error)
+
+    _, ranks = solve(os.path.join(folder, 'probe16_split'), 'mpi', 80, 80, 16, split=True)
+    if ranks != all_ranks[:8] + all_ranks[16:24]:
+        raise ValueError('Unexpected placement after MPI_Comm_split: %s' % ranks)
+    print('Verified 8+8 with 16 active ranks out of 32')
+    return all_ranks, ranks, {'split': True}
 
 
 def configurations():
@@ -79,10 +90,11 @@ def configurations():
 
 
 def run(folder):
-    full, split, split_flags = probe(folder)
+    full, split, options = probe(folder)
     with open(os.path.join(folder, 'environment.txt'), 'a') as f:
-        print('8+8 flags', ' '.join(split_flags), file=f)
+        print('8+8 placement', options.get('hosts', 'MPI_Comm_split 0-7,16-23 of 32'), file=f)
         print('old MPI solver 81930848', file=f)
+    layouts = {(32, 2): full, (16, 2): split}
     cases = configurations()
     times = {case: [] for case in cases}
     with open(os.path.join(folder, 'placement.txt'), 'w') as log:
@@ -97,11 +109,14 @@ def run(folder):
                 binary, m, n, p, nodes = case
                 name = '%dx%d_%s_p%d_n%d' % (m, n, binary, p, nodes)
                 print('Run', trial, name)
-                spread = p == 16 and nodes == 2
-                seconds, ranks = solve(os.path.join(dest, name), binary, m, n, p,
-                                       split_flags if spread else [])
-                if ranks != (split if spread else full[:p]):
-                    raise ValueError('Placement changed: run%d/%s' % (trial, name))
+                launch = options if (p, nodes) == (16, 2) else {}
+                seconds, ranks = solve(os.path.join(dest, name), binary, m, n, p, **launch)
+                if nodes == 1 and any(row[0] != full[0][0] for row in ranks):
+                    raise ValueError('Expected first host only: ' + name)
+                expected = layouts.setdefault((p, nodes), ranks)
+                if ranks != expected:
+                    raise ValueError('Placement changed: run%d/%s, expected %s, got %s' %
+                                     (trial, name, expected, ranks))
                 for rank, row in enumerate(ranks):
                     print(trial, binary, m, n, p, nodes, rank, *row, file=log)
                 times[case].append(seconds)

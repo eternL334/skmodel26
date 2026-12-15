@@ -10,7 +10,7 @@ out=$2
 cd "$(dirname "$0")"
 root=$PWD
 export OMP_DYNAMIC=FALSE
-unset TASK1_SKIP_FIELD TASK1_PIN_CPU
+unset TASK1_SKIP_FIELD TASK1_PIN_CPU TASK1_SPLIT_8_8
 
 {
     hostname
@@ -27,10 +27,18 @@ fi
 
 if [ "$mode" = mpi-control ]; then
     export LC_ALL=C
-    "$python_cmd" -u mpi_control.py "$out"
-    tar -czf "$out/mpi-control.tar.gz" -C "$out" environment.txt timings.txt placement.txt run{1..5}
-    echo "Archive: $out/mpi-control.tar.gz"
-    exit 0
+    status=0
+    "$python_cmd" -u mpi_control.py "$out" 2>&1 | tee "$out/control.log" || status=$?
+    cd "$out"
+    shopt -s nullglob
+    archive=mpi-control.tar.gz
+    if (( status != 0 )); then
+        archive=mpi-control-error.tar.gz
+        tail -n 40 control.log >&2
+    fi
+    tar -czf "$archive" environment.txt control.log probe* placement*.txt timings*.txt run[1-5]
+    echo "Archive: $out/$archive"
+    exit "$status"
 fi
 
 cases=()
