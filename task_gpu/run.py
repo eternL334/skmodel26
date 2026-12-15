@@ -60,18 +60,25 @@ def check_binding(prefix, rows, threads, gpu):
         raise ValueError('Expected distinct devices on one host: ' + prefix)
 
 
-def launch_gpu2(cmd):
+def launch_gpu2(launch, args):
+    wrapper = ['/bin/bash', os.path.abspath('gpu_rank.sh')]
     for delay in (2, 5, None):
+        cmd = launch + wrapper + args
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output, _ = process.communicate()
         getattr(sys.stdout, 'buffer', sys.stdout).write(output)
         if process.returncode == 0:
             return
+        stages = (b'GPU count', b'GPU PCI address', b'Select GPU', b'Initialize CUDA')
         busy = any(stage + b': all CUDA-capable devices are busy or unavailable' in output
-                   for stage in (b'Select GPU', b'Initialize CUDA'))
-        if not busy or delay is None:
+                   for stage in stages)
+        invalid = any(stage + b': invalid device ordinal' in output for stage in stages)
+        if delay is None or not (busy or (invalid and wrapper)):
             raise subprocess.CalledProcessError(process.returncode, cmd, output)
-        print('CUDA busy, retrying this case in %d s' % delay)
+        if invalid:
+            print('Retrying with the original MPI device visibility')
+            wrapper = []
+        print('Retrying CUDA initialization in %d s' % delay)
         time.sleep(delay)
 
 
@@ -94,7 +101,7 @@ def run_case(config, shape, folder, arch, extra):
         args += ['--steps', str(steps)]
     print('Running', os.path.basename(folder), version, m, n, 'steps', steps, 'P', p, 'T', threads)
     if version == 'gpu2':
-        launch_gpu2(launch + args)
+        launch_gpu2(launch, args)
     else:
         subprocess.check_call(launch + args)
     rows = [read_rank(prefix + '_rank%d.txt' % i) for i in range(p)]

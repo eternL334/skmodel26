@@ -29,6 +29,11 @@ trap archive EXIT
     if [[ $mode == gpu* ]]; then
         nvcc --version
         nvidia-smi -L
+        if [[ $mode == gpu2 ]]; then
+            printf 'Job CUDA_VISIBLE_DEVICES=%s CUDA_VISIBLE_DEVICES0=%s CUDA_VISIBLE_DEVICES1=%s\n' \
+                "${CUDA_VISIBLE_DEVICES-unset}" "${CUDA_VISIBLE_DEVICES0-unset}" "${CUDA_VISIBLE_DEVICES1-unset}"
+            nvidia-smi --query-gpu=index,pci.bus_id,compute_mode --format=csv || true
+        fi
     fi
 } > "$out/data/environment.txt" 2>&1
 python_cmd=python3

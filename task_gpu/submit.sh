@@ -19,10 +19,9 @@ case "$mode" in
 esac
 args=(-J "poisson_$mode" -q "$queue" -W "$limit" -n "$slots"
       -R "span[hosts=1] affinity[core($cores)]")
-case "$mode" in
-    gpu1) args+=(-gpu "num=1:mode=exclusive_process") ;;
-    gpu2) args+=(-gpu "num=2:mode=shared:j_exclusive=yes") ;;
-esac
+if [[ $mode == gpu* ]]; then
+    args+=(-gpu "num=$slots:mode=exclusive_process")
+fi
 if [[ ${2:-} == --dry-run ]]; then
     printf '%q ' bsub "${args[@]}"
     printf '\n'
