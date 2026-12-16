@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 #if defined(_OPENMP) && defined(__linux__)
-void bind_threads() {
+int bind_threads() {
     omp_set_dynamic(0);
     cpu_set_t mask;
     if (sched_getaffinity(0,sizeof(mask),&mask))
@@ -34,18 +34,20 @@ void bind_threads() {
     }
 #ifdef USE_MPI
     if (cores.size() != 1) throw std::runtime_error("Expected one core per hybrid rank");
-#endif
+#else
     if (cpus.size() < (size_t)omp_get_max_threads())
         throw std::runtime_error("Insufficient CPUs for OpenMP");
+#endif
     int failed = 0;
 #pragma omp parallel reduction(+:failed)
     {
         cpu_set_t pin;
         CPU_ZERO(&pin);
-        CPU_SET(cpus[omp_get_thread_num()],&pin);
+        CPU_SET(cpus[omp_get_thread_num()%cpus.size()],&pin);
         if (sched_setaffinity(0,sizeof(pin),&pin)) ++failed;
     }
     if (failed) throw std::runtime_error("Cannot bind OpenMP threads");
+    return static_cast<int>(cpus.size());
 }
 #endif
 
@@ -160,6 +162,7 @@ void write_times(const Options &o, const Result &r, const Times &t, int rank, in
         << "\nallocated_bytes " << t.bytes << "\nfree_bytes " << t.available
         << "\ntotal " << t.total << "\ninit " << t.init << "\ngrid " << t.grid
         << "\nsolve " << t.solve << "\ncleanup " << t.cleanup << "\nfinalize " << t.finalize << '\n';
+    if (t.allowed_cpus) out << "allowed_cpus " << t.allowed_cpus << '\n';
     if (difference >= 0) out << "max_error " << difference << '\n';
     if (o.profile) {
         out << "setup " << t.setup << "\nloop " << t.loop << "\ncheck " << t.check
@@ -195,7 +198,7 @@ int main(int argc, char **argv) {
         if (provided < MPI_THREAD_FUNNELED) throw std::runtime_error("MPI thread support");
 #endif
 #if defined(_OPENMP) && defined(__linux__)
-        if (std::getenv("TASK1_PLACEMENT")) bind_threads();
+        if (std::getenv("TASK1_PLACEMENT")) times.allowed_cpus = bind_threads();
 #endif
         int threads = measure_team(rank);
 #ifdef USE_CUDA

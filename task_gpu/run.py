@@ -24,7 +24,7 @@ def read_rank(path):
 
 
 def check_binding(prefix, rows, threads, gpu):
-    hosts, cpus, cores, devices = set(), set(), set(), set()
+    hosts, cores, devices = set(), set(), set()
     for rank, row in enumerate(rows):
         if (int(row['threads']) != threads or int(row['processes']) != len(rows)
                 or int(row['rank']) != rank):
@@ -40,12 +40,13 @@ def check_binding(prefix, rows, threads, gpu):
         if len(lines) != threads:
             raise ValueError('Missing thread placement: ' + prefix)
         rank_cores = set()
+        rank_cpus = []
         for i, line in enumerate(lines):
             host, r, tid, cpu, mask = line[:5]
             if (host != row['host'] or int(r) != rank or int(tid) != i
-                    or cpu != mask or cpu in cpus):
+                    or cpu != mask):
                 raise ValueError('Invalid CPU binding: ' + str(line))
-            cpus.add(cpu)
+            rank_cpus.append(int(cpu))
             base = '/sys/devices/system/cpu/cpu%s/topology/' % cpu
             with open(base + 'physical_package_id') as f:
                 socket = int(f.read())
@@ -56,6 +57,11 @@ def check_binding(prefix, rows, threads, gpu):
         if len(rank_cores) != expected or rank_cores.intersection(cores):
             raise ValueError('Invalid core allocation: ' + prefix)
         cores.update(rank_cores)
+        if len(rows) > 1 and threads > 1:
+            cpus = sorted(set(rank_cpus))
+            if (len(cpus) != min(threads, int(row['allowed_cpus'])) or
+                    any(cpu != cpus[i % len(cpus)] for i, cpu in enumerate(rank_cpus))):
+                raise ValueError('Invalid hybrid binding: ' + str(rank_cpus))
     if len(hosts) != 1 or (gpu and len(devices) != len(rows)):
         raise ValueError('Expected distinct devices on one host: ' + prefix)
 
@@ -102,10 +108,15 @@ def run_case(config, shape, folder, arch, extra):
     print('Running', os.path.basename(folder), version, m, n, 'steps', steps, 'P', p, 'T', threads)
     if version == 'gpu2':
         launch_gpu2(launch, args)
+    elif version == 'hybrid':
+        settings = dict(os.environ, OMP_NUM_THREADS=str(threads), OMP_WAIT_POLICY='PASSIVE')
+        subprocess.check_call(launch + args, env=settings)
     else:
         subprocess.check_call(launch + args)
     rows = [read_rank(prefix + '_rank%d.txt' % i) for i in range(p)]
     check_binding(prefix, rows, threads, gpu)
+    if version == 'hybrid' and os.path.basename(folder) == 'square':
+        print('Logical CPUs per MPI rank:', ' '.join(r['allowed_cpus'] for r in rows))
     profile = '--profile' in extra
     metrics = timers + (phases if profile else [])
     for row in rows:

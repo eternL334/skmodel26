@@ -28,6 +28,7 @@ struct Times {
     double pack, exchange, allreduce, h2d, d2h;
     double input_copy, output_copy, halo_upload, halo_download, sums_copy;
     unsigned long long bytes, available;
+    int allowed_cpus;
     std::string device;
 };
 
