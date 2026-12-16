@@ -20,9 +20,26 @@ unset TASK1_SKIP_FIELD TASK1_PIN_CPU TASK1_SPLIT_8_8
     lscpu -p=CPU,CORE,SOCKET,NODE
 } > "$out/environment.txt"
 
-if [[ $mode = mpi-control || $mode = mpi-profile || $mode = mpi1 ]]; then
+if [[ $mode = mpi-control || $mode = mpi-layout || $mode = mpi-profile || $mode = mpi1 ]]; then
     python_cmd=python3
     if ! command -v python3 >/dev/null; then python_cmd=python; fi
+fi
+
+if [[ $mode = mpi-layout ]]; then
+    export LC_ALL=C
+    printf 'page_size %s\n' "$(getconf PAGESIZE)" >> "$out/environment.txt"
+    mkdir "$out/data"
+    status=0
+    "$python_cmd" -u mpi_layout.py "$out/data" 2>&1 | tee "$out/control.log" || status=$?
+    cd "$out"
+    archive=mpi-layout.tar.gz
+    if (( status != 0 )); then
+        archive=mpi-layout-error.tar.gz
+        tail -n 40 control.log >&2
+    fi
+    tar -czf "$archive" --exclude='*.bin' environment.txt control.log data
+    echo "Archive: $out/$archive"
+    exit "$status"
 fi
 
 if [ "$mode" = mpi-control ]; then

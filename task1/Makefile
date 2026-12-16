@@ -4,7 +4,7 @@ export OMPI_CXX = $(CXX)
 CXXFLAGS = -O2 -std=c++11 -Wall -Wextra -pedantic
 MPIEXEC = mpiexec
 
-.PHONY: all seq omp mpi mpi-profile mpi-control hybrid test test-omp test-mpi test-hybrid clean
+.PHONY: all seq omp mpi mpi-profile mpi-control mpi-layout hybrid test test-omp test-mpi test-hybrid clean
 
 all: seq omp mpi hybrid
 
@@ -13,6 +13,13 @@ omp: build/poisson_omp
 mpi: build/poisson_mpi
 mpi-profile: build/poisson_mpi-profile
 hybrid: build/poisson_hybrid
+
+mpi-layout: seq mpi build/poisson_mpi-layout build/poisson_mpi-padded
+
+LAYOUT_SRC = mpi_layout.cpp mpi_solver.cpp partition.cpp solver.cpp
+build/poisson_mpi-padded: LAYOUT_FLAGS = -DTASK1_PADDED
+build/poisson_mpi-layout build/poisson_mpi-padded: $(LAYOUT_SRC) mpi_layout.h mpi_solver.h partition.h solver.h pcg.h mpi_profile.h placement.h Makefile | build
+	$(MPICXX) $(CXXFLAGS) -DTASK1_MPI_PROFILE -DTASK1_LAYOUT $(LAYOUT_FLAGS) $(LAYOUT_SRC) -o $@
 
 mpi-control: seq mpi mpi-profile
 	mkdir -p build/mpi-old
@@ -70,5 +77,6 @@ test-hybrid: build/tests_hybrid
 	OMP_NUM_THREADS=4 $(MPIEXEC) -n 2 ./build/tests_hybrid
 
 clean:
+	rm -f build/poisson_mpi-layout build/poisson_mpi-padded
 	rm -f build/poisson_mpi-old build/poisson_mpi-old-profile build/mpi-old/mpi_main.cpp build/mpi-old/mpi_solver.cpp build/mpi-old/mpi_solver.h
 	rm -f build/poisson_seq build/poisson_omp build/poisson_mpi build/poisson_mpi-profile build/poisson_hybrid build/tests build/tests_omp build/tests_mpi build/tests_hybrid

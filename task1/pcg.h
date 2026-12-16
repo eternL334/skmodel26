@@ -3,6 +3,9 @@
 
 #include "solver.h"
 #include "mpi_profile.h"
+#ifdef TASK1_LAYOUT
+#include "mpi_layout.h"
+#endif
 #include <array>
 #include <cmath>
 #include <limits>
@@ -94,8 +97,22 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
 
     Result ans = {};
     ans.w.assign(g.size,0);
+#ifdef TASK1_PADDED
+    Layout &layout = work_layout();
+    std::size_t nalloc = g.size + Layout::extra;
+    std::vector<double> rb(nalloc), zb(nalloc), p(g.size), ab(nalloc), trial(g.size);
+    double *r = layout.start(rb.data(),g.b.data(),1);
+    double *z = layout.start(zb.data(),g.b.data(),2);
+    double *ap = layout.start(ab.data(),g.b.data(),3);
+    std::copy(g.b.begin(),g.b.end(),r);
+#else
     std::vector<double> r = g.b;
     std::vector<double> z(g.size), p(g.size), ap(g.size), trial(g.size);
+#endif
+#ifdef TASK1_LAYOUT
+    work_layout().record({{g.b.data(),g.inv_diag.data(),ans.w.data(),trial.data(),
+                           p.data(),&r[0],&z[0],&ap[0]}});
+#endif
     TeamSums sums;
     const double cell = g.hx*g.hy;
     double rho = 0, alpha = 0, beta = 0, energy = 0, step = 0, bnorm = 0;
@@ -211,7 +228,11 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
 #endif
             for (int k = 0; k < g.size; ++k)
                 p[k] = restart ? z[k] : z[k] + beta*p[k];
+#ifdef TASK1_LAYOUT
+            work_layout().direction += MPI_Wtime()-direction_start;
+#else
             PHASE_END(direction_start,vectors);
+#endif
         }
 
 #ifdef TASK1_MPI_PROFILE
