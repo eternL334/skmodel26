@@ -1,5 +1,6 @@
 from __future__ import print_function
 from array import array
+import csv
 from glob import glob
 import math
 import os
@@ -94,17 +95,20 @@ def check_fields(prefixes):
 def previous_mpi32():
     for path in glob('results/mpi-control_*/timings.txt'):
         env = os.path.join(os.path.dirname(path), 'environment.txt')
-        if not os.path.isfile(env):
-            continue
-        with open(env) as f:
-            if 'job 1660372' not in f.read().splitlines():
-                continue
-        with open(path) as f:
-            names = f.readline().split()
-            for line in f:
-                fields = dict(zip(names, line.split()))
-                if line.split()[:5] == ['mpi', '800', '1200', '32', '2'] and 'median_s' in fields:
-                    return float(fields['median_s'])
+        try:
+            with open(env, 'rb') as f:
+                if b'job 1660372' not in f.read().splitlines():
+                    continue
+            with open(path, 'rb') as f:
+                names = f.readline().split()
+                for line in f:
+                    row = line.split()
+                    if row[:5] == [b'mpi', b'800', b'1200', b'32', b'2']:
+                        seconds = float(dict(zip(names, row))[b'median_s'])
+                        if 0 < seconds < float('inf'):
+                            return seconds
+        except (IOError, KeyError, ValueError):
+            print('Skipping unreadable MPI32 reference:', path)
 
 
 def summarize(folder, records):
@@ -140,6 +144,31 @@ def summarize(folder, records):
         print(f.read())
 
 
+def recover(folder):
+    data = os.path.join(folder, 'data')
+    expected = {(mode, 400, n, 4) for mode in layouts for n in heights}
+    expected.update((mode, 800, 1200, 1) for mode in controls)
+    records, seen = {}, set()
+    with open(os.path.join(data, 'runs.tsv')) as f:
+        for row in csv.DictReader(f, delimiter='\t'):
+            key = (row['mode'], int(row['M']), int(row['N']), int(row['P']))
+            trial = int(row['run'])
+            if key not in expected or not 1 <= trial <= 5 or (key, trial) in seen:
+                raise ValueError('Unexpected or duplicate measurement')
+            seen.add((key, trial))
+            names = metrics[:1] if key[0] in ('seq', 'mpi') else metrics
+            values = [float(row[k]) for k in names]
+            if values[0] <= 0 or not all(0 <= v < float('inf') for v in values):
+                raise ValueError('Invalid timings')
+            records.setdefault(key, []).append(values)
+    if len(seen) != 5*len(expected):
+        raise ValueError('Incomplete series: %d of %d runs' % (len(seen), 5*len(expected)))
+    summarize(data, records)
+    subprocess.check_call(['tar', '-czf', 'mpi-layout-recovered.tar.gz', '--exclude=*.bin',
+                           'environment.txt', 'control.log', 'data'], cwd=folder)
+    print('Archive:', os.path.join(folder, 'mpi-layout-recovered.tar.gz'))
+
+
 def run(folder):
     records, pins = {}, {}
 
@@ -171,4 +200,9 @@ def run(folder):
 
 
 if __name__ == '__main__':
-    run(sys.argv[1])
+    if len(sys.argv) == 3 and sys.argv[1] == '--recover':
+        recover(sys.argv[2])
+    elif len(sys.argv) == 2 and not sys.argv[1].startswith('-'):
+        run(sys.argv[1])
+    else:
+        sys.exit('Usage: mpi_layout.py data-directory | --recover job-directory')
