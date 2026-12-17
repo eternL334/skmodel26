@@ -1,0 +1,18 @@
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{5.5pt}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}llrrlrr@{}}
+\toprule
+Сетка & CPU ($s$) & 1 GPU & 2 GPU & CPU ($t$) & 1 GPU & 2 GPU\\
+\midrule
+$80{\times}80$ & OpenMP & 0,342 & 0,187 & OpenMP & 0,046 & 0,034\\
+$400{\times}600$ & OpenMP & 3,582 & 2,653 & OpenMP & 1,326 & 0,959\\
+$800{\times}1200$ & OpenMP & 5,610 & 7,276 & OpenMP & 4,152 & 4,390\\
+\midrule
+$1600{\times}2400$ & MPI & 4,827 & 7,410 & OpenMP & 1,365 & 1,069\\
+$3200{\times}4800$ & MPI & 6,020 & 10,754 & OpenMP & 4,071 & 3,989\\
+$11520{\times}17280$ & MPI+OMP & 3,826 & 7,777 & MPI+OMP & 5,393 & 9,302\\
+\bottomrule
+\end{tabular}
+\endgroup

@@ -1,0 +1,18 @@
+\begingroup
+\small
+\setlength{\tabcolsep}{9.0pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Сетка & Итераций & $\|w^k-w^{k-1}\|_h$ & $\|B-Aw^k\|_h/\|B\|_h$\\
+\midrule
+$80{\times}80$ & 151 & $9{,}18\cdot10^{-9}$ & $1{,}83\cdot10^{-11}$\\
+$400{\times}600$ & 892 & $9{,}27\cdot10^{-9}$ & $5{,}10\cdot10^{-13}$\\
+$800{\times}1200$ & 1736 & $9{,}28\cdot10^{-9}$ & $1{,}20\cdot10^{-13}$\\
+\midrule
+$1600{\times}2400$ & 20 & $1{,}31\cdot10^{-2}$ & $9{,}69\cdot10^{-8}$\\
+$3200{\times}4800$ & 20 & $9{,}27\cdot10^{-3}$ & $1{,}72\cdot10^{-8}$\\
+$11520{\times}17280$ & 20 & $4{,}89\cdot10^{-3}$ & $6{,}98\cdot10^{-10}$\\
+\bottomrule
+\end{tabular}
+\endgroup

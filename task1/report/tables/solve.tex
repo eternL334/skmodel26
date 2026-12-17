@@ -1,0 +1,18 @@
+\begingroup
+\footnotesize
+\setlength{\tabcolsep}{4.0pt}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Сетка & Послед. & OpenMP & MPI & MPI+OMP & 1 GPU & 2 GPU\\
+\midrule
+$80{\times}80$ & 0,0347 & \textbf{0,0049} & 0,0067 & 0,4547 & 0,0145 & 0,0264\\
+$400{\times}600$ & 8,3746 & 0,4094 & 0,4861 & 9,2139 & \textbf{0,1143} & 0,1543\\
+$800{\times}1200$ & 65,8733 & 3,0428 & 3,6938 & 29,5754 & 0,5424 & \textbf{0,4182}\\
+\midrule
+$1600{\times}2400$ & 3,2039 & 0,2408 & 0,1857 & 0,5038 & 0,0385 & \textbf{0,0251}\\
+$3200{\times}4800$ & 12,9523 & 1,1623 & 0,8921 & 1,4081 & 0,1482 & \textbf{0,0830}\\
+$11520{\times}17280$ & 168,3507 & 14,4285 & 11,7867 & 9,0269 & 2,3595 & \textbf{1,1607}\\
+\bottomrule
+\end{tabular}
+\endgroup

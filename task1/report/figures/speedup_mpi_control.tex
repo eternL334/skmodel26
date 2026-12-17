@@ -1,0 +1,46 @@
+\documentclass[tikz,border=2pt]{standalone}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english,russian]{babel}
+\definecolor{C1}{HTML}{1F5E89}
+\definecolor{C2}{HTML}{AB4A0F}
+\begin{document}
+\begin{tikzpicture}[x=0.402cm,y=0.127cm,font=\small]
+\foreach \s in {0,8,16,24,32,40}{
+\draw[black!14,line width=.35pt] (0,\s)--(33.1,\s);
+\draw (0,\s)--++(-2pt,0) node[left,inner sep=2pt] {\s};}
+\foreach \n in {2,4,8,16,32}{
+\draw[black!9,line width=.35pt] (\n,0)--(\n,40);
+\draw (\n,0)--++(0,-2pt) node[below,inner sep=2.5pt] {\n};}
+\draw (0,40)--(0,0)--(33.1,0);
+\node at (16.6,-5.7) {Число MPI-процессов};
+\node[rotate=90] at (-2.05,20) {Ускорение};
+\draw[black!54,densely dotted,line width=1pt] (0,0)--(32,32);
+\draw[C1,line width=1.15pt] (1,36.8)--(3,36.8);
+\fill[C1] (2,36.8) circle (2.35pt);
+\node[anchor=west] at (3.15,36.8) {$400\times600$};
+\draw[C2,line width=1.15pt] (1,33.3)--(3,33.3);
+\fill[C2] (2,33.3) ++(-2.2pt,-2.2pt) rectangle ++(4.4pt,4.4pt);
+\node[anchor=west] at (3.15,33.3) {$800\times1200$};
+\draw[black!54,densely dotted,line width=1pt] (1,29.8)--(3,29.8);
+\node[anchor=west] at (3.15,29.8) {Линейное ускорение};
+\draw[C1,line width=1.12pt,line join=round] (2,2.2103534)--(4,2.2394579)--(8,9.1822613)--(16,17.8237315);
+\fill[C1] (2,2.2103534) circle (2.35pt);
+\node[above=3pt,xshift=-3pt,C1,inner sep=1pt] at (2,2.2103534) {$2{,}21$};
+\fill[C1] (4,2.2394579) circle (2.35pt);
+\node[right=4pt,yshift=-2pt,C1,inner sep=1pt] at (4,2.2394579) {$2{,}24$};
+\fill[C1] (8,9.1822613) circle (2.35pt);
+\node[above=3pt,xshift=-5pt,C1,inner sep=1pt] at (8,9.1822613) {$9{,}18$};
+\fill[C1] (16,17.8237315) circle (2.35pt);
+\node[above=3pt,C1,inner sep=1pt] at (16,17.8237315) {$17{,}82$};
+\draw[C2,line width=1.12pt,line join=round] (4,4.3289043)--(8,8.8029993)--(16,9.0289886)--(32,36.4021123);
+\fill[C2] (4,4.3289043) ++(-2.2pt,-2.2pt) rectangle ++(4.4pt,4.4pt);
+\node[above=3pt,xshift=-1pt,C2,inner sep=1pt] at (4,4.3289043) {$4{,}33$};
+\fill[C2] (8,8.8029993) ++(-2.2pt,-2.2pt) rectangle ++(4.4pt,4.4pt);
+\node[below=5pt,xshift=4pt,C2,inner sep=1pt] at (8,8.8029993) {$8{,}80$};
+\fill[C2] (16,9.0289886) ++(-2.2pt,-2.2pt) rectangle ++(4.4pt,4.4pt);
+\node[below=5pt,C2,inner sep=1pt] at (16,9.0289886) {$9{,}03$};
+\fill[C2] (32,36.4021123) ++(-2.2pt,-2.2pt) rectangle ++(4.4pt,4.4pt);
+\node[left=4pt,yshift=4pt,C2,inner sep=1pt] at (32,36.4021123) {$36{,}40$};
+\end{tikzpicture}
+\end{document}
