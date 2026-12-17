@@ -165,6 +165,7 @@ void write_times(const Options &o, const Result &r, const Times &t, int rank, in
     if (t.allowed_cpus) out << "allowed_cpus " << t.allowed_cpus << '\n';
     if (difference >= 0) out << "max_error " << difference << '\n';
     if (o.profile) {
+        out << "grid_kernel " << t.grid_kernel << '\n';
         out << "setup " << t.setup << "\nloop " << t.loop << "\ncheck " << t.check
             << "\ninitial " << t.initial << "\nstencil " << t.stencil
             << "\nupdate " << t.update << "\nrollback " << t.rollback
@@ -220,17 +221,25 @@ int main(int argc, char **argv) {
             nx = o.m-1;
             ny = o.n-1;
 #endif
+#ifndef USE_CUDA
             if (o.zero) std::fill(g.b.begin(),g.b.end(),0);
+#endif
             times.grid = now()-grid_start;
+#ifdef USE_CUDA
+            result = benchmark(g,o,times);
+#else
 #ifdef USE_MPI
             MPI_Barrier(g.comm);
 #endif
             double begin = now();
             result = benchmark(g,o,times);
             times.solve = now()-begin;
+#endif
             validate(result,o);
             if (job.field || job.check) {
-#ifdef USE_MPI
+#ifdef USE_CUDA
+                g.gather(result.w,field);
+#elif defined(USE_MPI)
                 std::vector<int> layout;
                 field = gather_solution(g,result.w,layout);
 #else

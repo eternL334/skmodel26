@@ -17,6 +17,8 @@ enum Operation { Initial, Apply, Update, Rollback, Residual };
 const int block_size = 256;
 const int max_blocks = 1024;
 
+void launch_grid(Field f, int blocks, int m, int n, int x0, int y0,
+                 double hx, double hy, bool zero);
 void launch_step(Operation op, Field f, int blocks, double alpha, Partial *out);
 void launch_reduce(const Partial *in, int count, Partial *out);
 void launch_direction(Field f, int blocks, double beta, bool restart);

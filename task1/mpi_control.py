@@ -29,7 +29,8 @@ def solve(prefix, binary, m, n, p, hosts=None, split=False):
         cmd.append('TASK1_SPLIT_8_8=1')
     if m != 80 or binary != 'mpi':
         cmd.append('TASK1_SKIP_FIELD=1')
-    cmd += [os.path.abspath('build/poisson_' + binary), str(m), str(n), '1e-8', prefix]
+    exe = {'mpi': 'mpi-native', 'mpi-profile': 'mpi-native-profile'}.get(binary, binary)
+    cmd += [os.path.abspath('build/poisson_' + exe), str(m), str(n), '1e-8', prefix]
     with open(prefix + '_summary.txt', 'w') as f:
         subprocess.check_call(cmd, stdout=f)
     with open(prefix + '_summary.txt') as f:

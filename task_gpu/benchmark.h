@@ -4,7 +4,9 @@
 #include "solver.h"
 #include <chrono>
 #include <string>
-#ifdef USE_MPI
+#ifdef USE_CUDA
+#include "gpu_grid.h"
+#elif defined(USE_MPI)
 #include "mpi_solver.h"
 typedef LocalGrid Mesh;
 #else
@@ -24,7 +26,7 @@ struct Options {
 
 struct Times {
     double total, init, grid, solve, setup, loop, check, cleanup, finalize;
-    double initial, stencil, update, rollback, direction, residual, reduction;
+    double grid_kernel, initial, stencil, update, rollback, direction, residual, reduction;
     double pack, exchange, allreduce, h2d, d2h;
     double input_copy, output_copy, halo_upload, halo_download, sums_copy;
     unsigned long long bytes, available;

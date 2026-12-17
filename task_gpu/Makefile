@@ -30,24 +30,30 @@ build/poisson_seq: $(COMMON) cpu.cpp $(HEADERS) | build
 build/poisson_omp: $(COMMON) cpu.cpp $(HEADERS) | build
 	$(CXX) $(FLAGS) -fopenmp $(COMMON) cpu.cpp -o $@
 
-build/poisson_mpi: $(COMMON) $(MPI_SRC) cpu.cpp $(HEADERS) | build
+build/poisson_mpi-native build/poisson_hybrid-native: MPI_FLAGS += -DTASK1_NATIVE
+
+build/poisson_mpi build/poisson_mpi-native: $(COMMON) $(MPI_SRC) cpu.cpp $(HEADERS) | build
 	$(MPICXX) $(FLAGS) $(MPI_FLAGS) $(COMMON) $(MPI_SRC) cpu.cpp -o $@
 
-build/poisson_hybrid: $(COMMON) $(MPI_SRC) cpu.cpp $(HEADERS) | build
+build/poisson_hybrid build/poisson_hybrid-native: $(COMMON) $(MPI_SRC) cpu.cpp $(HEADERS) | build
 	$(MPICXX) $(FLAGS) $(MPI_FLAGS) -fopenmp $(COMMON) $(MPI_SRC) cpu.cpp -o $@
 
 $(GPU_DIR)/kernels.o: kernels.cu kernels.h Makefile | $(GPU_DIR)
 	$(NVCC) -O2 -std=c++11 -arch=$(ARCH) -ccbin $(HOST_COMP) -c kernels.cu -o $@
 
-$(GPU_DIR)/poisson_cuda: $(COMMON) $(MPI_SRC) gpu.cpp kernels.h $(HEADERS) $(GPU_DIR)/kernels.o
+$(GPU_DIR)/poisson_cuda: $(COMMON) $(BASE)/partition.cpp gpu.cpp gpu_grid.h kernels.h $(HEADERS) $(GPU_DIR)/kernels.o
 	$(MPICXX) $(FLAGS) $(MPI_FLAGS) -DUSE_CUDA -I$(CUDA_HOME)/include \
-	    $(COMMON) $(MPI_SRC) gpu.cpp $(GPU_DIR)/kernels.o \
+	    $(COMMON) $(BASE)/partition.cpp gpu.cpp $(GPU_DIR)/kernels.o \
 	    -L$(CUDA_HOME)/lib64 -Wl,-rpath,$(CUDA_HOME)/lib64 -lcudart -o $@
 
 check-arch:
 	$(MAKE) gpu ARCH=sm_35
 	$(MAKE) gpu ARCH=sm_60
 
+.PHONY: compare
+compare: mpi build/poisson_mpi-native build/poisson_hybrid-native
+
 clean:
+	rm -f build/poisson_mpi-native build/poisson_hybrid-native
 	rm -f build/poisson_seq build/poisson_omp build/poisson_mpi build/poisson_hybrid
 	rm -f build/sm_*/kernels.o build/sm_*/poisson_cuda

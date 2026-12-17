@@ -15,7 +15,8 @@ unset TASK1_SKIP_FIELD TASK1_PIN_CPU TASK1_SPLIT_8_8
 {
     hostname
     printf 'job %s\nmode %s\nhosts %s\n' "$LSB_JOBID" "$mode" "${LSB_MCPU_HOSTS:-}"
-    git rev-parse HEAD
+    git rev-parse HEAD 2>/dev/null || true
+    echo "compare ${COMPARE_LAYOUT:-0}"
     g++ --version
     lscpu -p=CPU,CORE,SOCKET,NODE
 } > "$out/environment.txt"
@@ -89,6 +90,14 @@ case "$mode" in
     *) echo "Unknown mode: $mode" >&2; exit 1 ;;
 esac
 
+if [[ ${COMPARE_LAYOUT:-0} == 1 && ( $mode == mpi || $mode == hybrid ) ]]; then
+    both=()
+    for item in "${cases[@]}"; do
+        both+=("$item" "$mode-native ${item#* }")
+    done
+    cases=("${both[@]}")
+fi
+
 run_case() {
     local binary=$1 m=$2 n=$3 p=$4 t=$5 mpi=0
     local prefix="$out/run$trial/${m}x${n}_${binary}_p${p}_t${t}"
@@ -101,6 +110,9 @@ run_case() {
     case "$mode:$t" in
         seq:1|omp:1|mpi1:1) pin=1 ;;
     esac
+    if [[ $mode == mpi && ${COMPARE_LAYOUT:-0} == 1 ]]; then
+        setting+=(TASK1_PIN_CPU=lowest)
+    fi
     if (( pin )); then
         setting+=(TASK1_PIN_CPU="${control_cpu:-first}")
     fi
@@ -110,7 +122,7 @@ run_case() {
         /polusfs/lsf/openmp/launchOpenMP.py /usr/bin/env "${setting[@]}" "$program" \
             "$m" "$n" 1e-8 "$prefix" > "${prefix}_summary.txt"
     else
-        if [[ $binary = mpi || $binary = mpi-profile || $binary = hybrid ]]; then mpi=1; fi
+        if [[ $binary != seq ]]; then mpi=1; fi
         mpiexec -n "$p" env "${setting[@]}" "$program" \
             "$m" "$n" 1e-8 "$prefix" > "${prefix}_summary.txt"
     fi

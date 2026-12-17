@@ -7,6 +7,7 @@
 #include "mpi_layout.h"
 #endif
 #include <array>
+#include <utility>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -86,8 +87,10 @@ void apply_stencil(const Operator &op, const std::vector<double> &v,
     }
 }
 
-template<class GridType, class Operator>
-Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_iter) {
+template<class GridType, class Operator, class Vector, class Array>
+void pcg_iterations(const GridType &g, const Operator &op, double delta, int max_iter,
+                    Result &ans, Vector &current, Vector &trial, Vector &p,
+                    Array &r, Array &z, Array &ap) {
     if (!std::isfinite(delta) || delta <= 0)
         throw std::invalid_argument("delta must be positive and finite");
     int n = (g.M-1)*(g.N-1);
@@ -95,24 +98,6 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
     if (max_iter < 1 || max_iter > n)
         throw std::invalid_argument("invalid iteration limit");
 
-    Result ans = {};
-    ans.w.assign(g.size,0);
-#ifdef TASK1_PADDED
-    Layout &layout = work_layout();
-    std::size_t nalloc = g.size + Layout::extra;
-    std::vector<double> rb(nalloc), zb(nalloc), p(g.size), ab(nalloc), trial(g.size);
-    double *r = layout.start(rb.data(),g.b.data(),1);
-    double *z = layout.start(zb.data(),g.b.data(),2);
-    double *ap = layout.start(ab.data(),g.b.data(),3);
-    std::copy(g.b.begin(),g.b.end(),r);
-#else
-    std::vector<double> r = g.b;
-    std::vector<double> z(g.size), p(g.size), ap(g.size), trial(g.size);
-#endif
-#ifdef TASK1_LAYOUT
-    work_layout().record({{g.b.data(),g.inv_diag.data(),ans.w.data(),trial.data(),
-                           p.data(),&r[0],&z[0],&ap[0]}});
-#endif
     TeamSums sums;
     const double cell = g.hx*g.hy;
     double rho = 0, alpha = 0, beta = 0, energy = 0, step = 0, bnorm = 0;
@@ -169,7 +154,7 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
 
             for (int pass = 0; pass < 2; ++pass) {
                 bool rollback = pass == 1;
-                if (rollback) op.prepare(ans.w);
+                if (rollback) op.prepare(current);
                 PHASE_START(update_start);
                 KahanSum state[4];
 #ifdef _OPENMP
@@ -178,9 +163,9 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
                 for (int j = 0; j < op.ny; ++j) {
                     for (int i = 0; i < op.nx; ++i) {
                         int k = j*op.nx+i;
-                        double w = ans.w[k];
+                        double w = current[k];
                         if (rollback) {
-                            r[k] = g.b[k] - op.value(ans.w,i,j);
+                            r[k] = g.b[k] - op.value(current,i,j);
                         } else {
                             w += alpha*p[k];
                             trial[k] = w;
@@ -209,7 +194,7 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
                             ++ans.restarts;
                             return;
                         }
-                        ans.w.swap(trial);
+                        std::swap(current,trial);
                     }
                     energy = next;
                     double rr = s[2]*cell;
@@ -239,14 +224,14 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
         mpi_profile().end_loop();
 #endif
         if (!error) {
-            op.prepare(ans.w);
+            op.prepare(current);
             KahanSum residual[1];
 #ifdef _OPENMP
 #pragma omp for schedule(static) nowait
 #endif
             for (int j = 0; j < op.ny; ++j) {
                 for (int i = 0; i < op.nx; ++i) {
-                    double d = g.b[j*op.nx+i] - op.value(ans.w,i,j);
+                    double d = g.b[j*op.nx+i] - op.value(current,i,j);
                     residual[0].add(d*d);
                 }
             }
@@ -257,6 +242,29 @@ Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_it
         }
     }
     if (error) throw std::runtime_error(error);
+}
+
+template<class GridType, class Operator>
+Result solve_pcg(const GridType &g, const Operator &op, double delta, int max_iter) {
+    Result ans = {};
+    ans.w.assign(g.size,0);
+#ifdef TASK1_PADDED
+    Layout &layout = work_layout();
+    std::size_t nalloc = g.size + Layout::extra;
+    std::vector<double> rb(nalloc), zb(nalloc), p(g.size), ab(nalloc), trial(g.size);
+    double *r = layout.start(rb.data(),g.b.data(),1);
+    double *z = layout.start(zb.data(),g.b.data(),2);
+    double *ap = layout.start(ab.data(),g.b.data(),3);
+    std::copy(g.b.begin(),g.b.end(),r);
+#else
+    std::vector<double> r = g.b;
+    std::vector<double> z(g.size), p(g.size), ap(g.size), trial(g.size);
+#endif
+#ifdef TASK1_LAYOUT
+    work_layout().record({{g.b.data(),g.inv_diag.data(),ans.w.data(),trial.data(),
+                           p.data(),&r[0],&z[0],&ap[0]}});
+#endif
+    pcg_iterations(g,op,delta,max_iter,ans,ans.w,trial,p,r,z,ap);
     return ans;
 }
 

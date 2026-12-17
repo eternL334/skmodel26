@@ -14,14 +14,14 @@ mpi: build/poisson_mpi
 mpi-profile: build/poisson_mpi-profile
 hybrid: build/poisson_hybrid
 
-mpi-layout: seq mpi build/poisson_mpi-layout build/poisson_mpi-padded
+mpi-layout: seq build/poisson_mpi-native build/poisson_mpi-layout build/poisson_mpi-padded
 
 LAYOUT_SRC = mpi_layout.cpp mpi_solver.cpp partition.cpp solver.cpp
 build/poisson_mpi-padded: LAYOUT_FLAGS = -DTASK1_PADDED
 build/poisson_mpi-layout build/poisson_mpi-padded: $(LAYOUT_SRC) mpi_layout.h mpi_solver.h partition.h solver.h pcg.h mpi_profile.h placement.h Makefile | build
 	$(MPICXX) $(CXXFLAGS) -DTASK1_MPI_PROFILE -DTASK1_LAYOUT $(LAYOUT_FLAGS) $(LAYOUT_SRC) -o $@
 
-mpi-control: seq mpi mpi-profile
+mpi-control: seq build/poisson_mpi-native build/poisson_mpi-native-profile
 	mkdir -p build/mpi-old
 	git show 81930848:task1/mpi_solver.cpp > build/mpi-old/mpi_solver.cpp
 	git show 81930848:task1/mpi_solver.h > build/mpi-old/mpi_solver.h
@@ -38,13 +38,15 @@ build/poisson_seq: main.cpp solver.cpp solver.h pcg.h mpi_profile.h history.h pl
 build/poisson_omp: main.cpp solver.cpp solver.h pcg.h mpi_profile.h history.h placement.h | build
 	$(CXX) $(CXXFLAGS) -fopenmp main.cpp solver.cpp -o $@
 
-build/poisson_mpi: mpi_main.cpp mpi_solver.cpp mpi_solver.h partition.cpp partition.h solver.cpp solver.h pcg.h mpi_profile.h history.h placement.h Makefile | build
+build/poisson_mpi-native build/poisson_hybrid-native build/poisson_mpi-native-profile: CXXFLAGS += -DTASK1_NATIVE
+
+build/poisson_mpi build/poisson_mpi-native: mpi_main.cpp mpi_solver.cpp mpi_solver.h partition.cpp partition.h solver.cpp solver.h pcg.h mpi_profile.h history.h placement.h Makefile | build
 	$(MPICXX) $(CXXFLAGS) mpi_main.cpp mpi_solver.cpp partition.cpp solver.cpp -o $@
 
-build/poisson_mpi-profile: mpi_main.cpp mpi_solver.cpp mpi_solver.h partition.cpp partition.h solver.cpp solver.h pcg.h mpi_profile.h history.h placement.h Makefile | build
+build/poisson_mpi-profile build/poisson_mpi-native-profile: mpi_main.cpp mpi_solver.cpp mpi_solver.h partition.cpp partition.h solver.cpp solver.h pcg.h mpi_profile.h history.h placement.h Makefile | build
 	$(MPICXX) $(CXXFLAGS) -DTASK1_MPI_PROFILE mpi_main.cpp mpi_solver.cpp partition.cpp solver.cpp -o $@
 
-build/poisson_hybrid: mpi_main.cpp mpi_solver.cpp mpi_solver.h partition.cpp partition.h solver.cpp solver.h pcg.h mpi_profile.h history.h placement.h Makefile | build
+build/poisson_hybrid build/poisson_hybrid-native: mpi_main.cpp mpi_solver.cpp mpi_solver.h partition.cpp partition.h solver.cpp solver.h pcg.h mpi_profile.h history.h placement.h Makefile | build
 	$(MPICXX) $(CXXFLAGS) -fopenmp mpi_main.cpp mpi_solver.cpp partition.cpp solver.cpp -o $@
 
 build/tests: tests.cpp solver.cpp solver.h pcg.h mpi_profile.h | build
@@ -76,7 +78,11 @@ test-hybrid: build/tests_hybrid
 	OMP_NUM_THREADS=4 $(MPIEXEC) -n 1 ./build/tests_hybrid
 	OMP_NUM_THREADS=4 $(MPIEXEC) -n 2 ./build/tests_hybrid
 
+.PHONY: compare
+compare: mpi hybrid build/poisson_mpi-native build/poisson_hybrid-native
+
 clean:
+	rm -f build/poisson_mpi-native build/poisson_mpi-native-profile build/poisson_hybrid-native
 	rm -f build/poisson_mpi-layout build/poisson_mpi-padded
 	rm -f build/poisson_mpi-old build/poisson_mpi-old-profile build/mpi-old/mpi_main.cpp build/mpi-old/mpi_solver.cpp build/mpi-old/mpi_solver.h
 	rm -f build/poisson_seq build/poisson_omp build/poisson_mpi build/poisson_mpi-profile build/poisson_hybrid build/tests build/tests_omp build/tests_mpi build/tests_hybrid

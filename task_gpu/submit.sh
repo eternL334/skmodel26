@@ -17,6 +17,11 @@ case "$mode" in
         ;;
     *) echo "Usage: bash submit.sh cpu|mpi|gpu1|gpu2 [--dry-run]" >&2; exit 1 ;;
 esac
+if [[ $mode == mpi && ${COMPARE_LAYOUT:-0} == 1 ]]; then
+    queue=short
+    limit=00:30
+    programs+=(poisson_mpi-native poisson_hybrid-native)
+fi
 args=(-J "poisson_$mode" -q "$queue" -W "$limit" -n "$slots"
       -R "span[hosts=1] affinity[core($cores)]")
 if [[ $mode == gpu* ]]; then

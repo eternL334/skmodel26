@@ -14,7 +14,7 @@ groups = {
 grids = [(80, 80, 0), (400, 600, 0), (800, 1200, 0),
          (1600, 2400, 20), (3200, 4800, 20), (11520, 17280, 20)]
 timers = 'total init grid solve cleanup finalize'.split()
-phases = ('setup loop check initial stencil update rollback direction residual reduction '
+phases = ('grid_kernel setup loop check initial stencil update rollback direction residual reduction '
           'pack exchange allreduce h2d d2h input_copy output_copy halo_upload halo_download sums_copy').split()
 
 
@@ -88,12 +88,12 @@ def launch_gpu2(launch, args):
         time.sleep(delay)
 
 
-def run_case(config, shape, folder, arch, extra):
+def run_case(config, shape, folder, arch, extra, suffix=""):
     version, p, threads = config
     m, n, steps = shape
     gpu = version.startswith('gpu')
     binary = arch + '/poisson_cuda' if gpu else 'poisson_' + version
-    exe = os.path.abspath(os.path.join('build', binary))
+    exe = os.path.abspath(os.path.join('build', binary + suffix))
     prefix = os.path.join(folder, '%s_%dx%d' % (version, m, n))
     env = ['env', 'OMP_NUM_THREADS=%d' % threads, 'TASK1_PLACEMENT=' + prefix]
     if threads == 1:
@@ -105,7 +105,7 @@ def run_case(config, shape, folder, arch, extra):
     args = [exe, str(m), str(n), prefix] + extra
     if steps:
         args += ['--steps', str(steps)]
-    print('Running', os.path.basename(folder), version, m, n, 'steps', steps, 'P', p, 'T', threads)
+    print('Running', os.path.basename(folder), version + suffix, m, n, 'steps', steps, 'P', p, 'T', threads)
     if version == 'gpu2':
         launch_gpu2(launch, args)
     elif version == 'hybrid':
@@ -120,6 +120,8 @@ def run_case(config, shape, folder, arch, extra):
     profile = '--profile' in extra
     metrics = timers + (phases if profile else [])
     for row in rows:
+        if gpu and profile and (float(row['input_copy']) != 0 or float(row['grid_kernel']) <= 0):
+            raise ValueError('Expected grid construction on GPU: ' + prefix)
         if ((int(row['M']), int(row['N']), int(row['steps'])) != shape
                 or int(row['profile']) != int(profile)
                 or row['mode'] != ('fixed' if steps else 'solve')
@@ -157,6 +159,9 @@ def run(group, dest, arch):
             run_case(config, grid, folder, arch, extra + ['--check'])
 
     cases = [(c, g) for g in grids for c in configs]
+    compare = group == 'mpi' and os.environ.get('COMPARE_LAYOUT') == '1'
+    if compare:
+        os.mkdir(os.path.join(dest, 'native'))
     with open(os.path.join(dest, 'runs.tsv'), 'w') as log:
         cols = ['version', 'run', 'M', 'N', 'mode', 'steps', 'processes', 'threads',
                 'iterations', 'restarts', 'converged', 'relative_residual']
@@ -165,6 +170,8 @@ def run(group, dest, arch):
             label = 'profile' if trial == 6 else 'run%d' % trial
             folder = os.path.join(dest, label)
             os.mkdir(folder)
+            if compare:
+                os.mkdir(os.path.join(dest, 'native', label))
             order = cases[trial-1:] + cases[:trial-1]
             if trial % 2 == 0:
                 order.reverse()
@@ -174,7 +181,12 @@ def run(group, dest, arch):
                     extra.append('--profile')
                     if grid[2] == 0:
                         extra.append('--field')
-                rows = run_case(config, grid, folder, arch, extra)
+                variants = ['', '-native'] if compare else ['']
+                for suffix in (variants if trial % 2 else variants[::-1]):
+                    path = os.path.join(dest, 'native', label) if suffix else folder
+                    result = run_case(config, grid, path, arch, extra, suffix)
+                    if not suffix:
+                        rows = result
                 row = [config[0], label] + [rows[0][key] for key in cols[2:]]
                 row += ['%.12g' % max(float(r[key]) for r in rows) for key in timers]
                 print('\t'.join(row), file=log)

@@ -47,6 +47,19 @@ void check_partition(int M, int N, int p) {
 
 void check_grid(int M, int N) {
     LocalGrid g(M,N,MPI_COMM_WORLD);
+#if !defined(TASK1_NATIVE) && !defined(TASK1_LAYOUT)
+    {
+        MpiWork a(g.b);
+        const double *v[] = {g.b.data(),g.diag,g.inv_diag,a.w,a.trial,a.r,a.p,a.ap,a.z};
+        for (int i = 1; i < 9; ++i) {
+            std::uintptr_t delta = reinterpret_cast<std::uintptr_t>(v[i])
+                                 - reinterpret_cast<std::uintptr_t>(v[i-1]);
+            check(delta%65536 == 128,"wrong MPI vector offset");
+        }
+        check(a.buffer.stride >= g.b.size(),"overlapping MPI vectors");
+        check(std::equal(g.b.begin(),g.b.end(),a.r),"wrong initial residual");
+    }
+#endif
     std::vector<double> v(g.size), av, one(g.size,1);
     double pi = std::acos(-1.0);
     double lambda = 2*(1-std::cos(pi/M))/(g.hx*g.hx)

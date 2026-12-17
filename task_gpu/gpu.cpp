@@ -128,15 +128,20 @@ struct GpuWork {
         f.z = memory+8*n;
         send = memory+9*n;
         receive = send+length;
-        if (g.left != MPI_PROC_NULL) f.left = receive;
-        if (g.right != MPI_PROC_NULL) f.right = receive;
-        if (g.up != MPI_PROC_NULL) f.up = receive;
-        if (g.down != MPI_PROC_NULL) f.down = receive;
+        if (g.x0 > 1) f.left = receive;
+        if (g.x0+g.nx < g.M) f.right = receive;
+        if (g.y0 > 1) f.down = receive;
+        if (g.y0+g.ny < g.N) f.up = receive;
         scratch = partial+warps;
         sums = host+2*length;
-        upload(f.diag,g.diag.data(),n,t.input_copy);
-        upload(f.inv,g.inv_diag.data(),n,t.input_copy);
-        upload(f.b,g.b.data(),n,t.input_copy);
+    }
+
+    void build_grid(bool zero) {
+        begin();
+        launch_grid(f,blocks,g.M,g.N,g.x0,g.y0,g.hx,g.hy,zero);
+        check(cudaGetLastError(),"Grid kernel");
+        end(t.grid_kernel);
+        if (!profile) check(cudaDeviceSynchronize(),"Build grid");
     }
 
     void exchange(const double *v) {
@@ -144,11 +149,11 @@ struct GpuWork {
         const double *edge = v;
         if (g.px == 2) {
             begin();
-            launch_column(v+(g.right == MPI_PROC_NULL ? 0 : g.nx-1),send,g.nx,g.ny);
+            launch_column(v+(f.right ? g.nx-1 : 0),send,g.nx,g.ny);
             check(cudaGetLastError(),"Pack column");
             end(t.pack);
             edge = send;
-        } else if (g.up != MPI_PROC_NULL) {
+        } else if (f.up) {
             edge = v+(g.size-g.nx);
         }
         read(host,edge,length,t.halo_download);
@@ -215,15 +220,25 @@ struct GpuWork {
     void download(std::vector<double> &w) {
         w.resize(g.size);
         read(w.data(),f.w,g.size,t.output_copy);
-        t.h2d = t.input_copy+t.halo_upload;
+        t.h2d = t.halo_upload;
         t.d2h = t.output_copy+t.halo_download+t.sums_copy;
     }
 };
 
 Result benchmark(Mesh &g, const Options &opt, Times &t) {
-    GpuWork work(g,t,opt.profile);
+    Result result;
     double start = now();
-    work.allocate();
-    t.setup = now()-start;
-    return iterate(work,opt,t);
+    {
+        GpuWork work(g,t,opt.profile);
+        work.allocate();
+        t.setup = now()-start;
+        start = now();
+        work.build_grid(opt.zero);
+        t.grid += now()-start;
+        MPI_Barrier(g.comm);
+        start = now();
+        result = iterate(work,opt,t);
+    }
+    t.solve = (now()-start)+t.setup;
+    return result;
 }

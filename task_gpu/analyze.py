@@ -41,6 +41,36 @@ def write(folder, name, columns, rows):
         writer.writerows(rows)
 
 
+def compare_layout(archive, data, folder):
+    files = {}
+    for member in archive:
+        if member.name.endswith('_placement.txt') or (
+                member.name.startswith('data/native/') and member.name.endswith('.txt')):
+            files[member.name[5:]] = archive.extractfile(member).read()
+    results = []
+    for r in data:
+        version, run = r['version'], r['run']
+        m, n = int(r['M']), int(r['N'])
+        prefix = '%s/%s_%dx%d' % (run, version, m, n)
+        ranks = []
+        for i in range(int(r['processes'])):
+            path = prefix + '_rank%d' % i
+            placement = path + '_placement.txt'
+            if files[placement] != files['native/' + placement]:
+                raise ValueError('Different CPU binding: ' + path)
+            lines = files['native/' + path + '.txt'].decode('ascii').splitlines()
+            row = dict(line.split() for line in lines)
+            if any(row[k] != r[k] for k in ('iterations', 'restarts', 'converged', 'mode', 'steps')):
+                raise ValueError('Different iteration results: ' + path)
+            ranks.append(row)
+        if run == 'profile' and r['mode'] == 'solve':
+            count = (m-1)*(n-1)
+            compare(field(archive, prefix, count), field(archive, 'native/' + prefix, count), prefix)
+        times = [max(float(row[k]) for row in ranks) for k in ('solve', 'total')]
+        results.append([version, m, n, run, times[0], r['solve'], times[1], r['total']])
+    write(folder, 'layout', 'version M N run solve_native solve_shifted total_native total_shifted'.split(), results)
+
+
 def analyze(paths, folder):
     runs = defaultdict(list)
     configs = {}
@@ -53,6 +83,8 @@ def analyze(paths, folder):
             data = table(read(archive, 'runs.tsv'))
             if len(data) != 6*len(grids)*len(groups[group]):
                 raise ValueError('Incomplete series: ' + group)
+            if group == 'mpi' and 'data/native' in archive.getnames():
+                compare_layout(archive, data, folder)
             for version, p, threads in groups[group]:
                 configs[version] = (p, threads)
                 for m, n, steps in grids:
@@ -76,6 +108,7 @@ def analyze(paths, folder):
                     for rank in range(p):
                         name = prefix + '_rank%d.txt' % rank
                         row = dict(l.split() for l in read(archive, name).decode('ascii').splitlines())
+                        row.setdefault('grid_kernel', '0')
                         if row['profile'] != '1' or int(row['rank']) != rank:
                             raise ValueError('Invalid profile: ' + name)
                         ranks.append(row)

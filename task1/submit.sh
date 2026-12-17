@@ -25,10 +25,13 @@ fi
 case "$mode" in
     omp) programs=(seq omp) ;;
     mpi1) programs=(seq mpi) ;;
-    mpi-control) programs=(seq mpi mpi-old mpi-profile mpi-old-profile) ;;
-    mpi-layout) programs=(seq mpi mpi-layout mpi-padded) ;;
+    mpi-control) programs=(seq mpi-native mpi-old mpi-native-profile mpi-old-profile) ;;
+    mpi-layout) programs=(seq mpi-native mpi-layout mpi-padded) ;;
     *) programs=("$mode") ;;
 esac
+if [[ ${COMPARE_LAYOUT:-0} == 1 && ( $mode == mpi || $mode == hybrid ) ]]; then
+    programs+=("$mode-native")
+fi
 for program in "${programs[@]}"; do
     if [ ! -x "build/poisson_$program" ]; then
         target=$program
@@ -56,7 +59,11 @@ out=$(mktemp -d "$base/${mode}_$(date +%Y%m%d_%H%M%S)_XXXXXX")
 {
     printf '#!/bin/bash\n'
     printf '#BSUB -J task1_%s\n' "$mode"
-    printf '#BSUB -q normal\n#BSUB -W 03:00\n'
+    if [[ ${COMPARE_LAYOUT:-0} == 1 && ( $mode == mpi || $mode == hybrid ) ]]; then
+        printf '#BSUB -q short\n#BSUB -W 00:30\n'
+    else
+        printf '#BSUB -q normal\n#BSUB -W 03:00\n'
+    fi
     printf '#BSUB -n %s\n' "$p"
     printf '#BSUB -R "%s affinity[core(%s)]"\n' "$span" "$cores"
     printf 'exec /bin/bash'

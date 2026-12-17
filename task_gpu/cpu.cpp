@@ -2,17 +2,25 @@
 #include "pcg.h"
 #include <algorithm>
 
+#if defined(USE_MPI) && !defined(TASK1_NATIVE)
+struct CpuWork : MpiWork {
+#else
 struct CpuWork {
+    std::vector<double> w, trial, r, p, ap, z;
+#endif
     Mesh &g;
     Times &t;
     int nx, ny;
     double cx, cy, sums[4];
-    std::vector<double> w, trial, r, p, ap, z;
     TeamSums team;
 
     CpuWork(Mesh &mesh, Times &times)
-        : g(mesh), t(times), cx(1/(g.hx*g.hx)), cy(1/(g.hy*g.hy)),
-          w(g.size), trial(g.size), r(g.b), p(g.size), ap(g.size), z(g.size) {
+#if defined(USE_MPI) && !defined(TASK1_NATIVE)
+        : MpiWork(mesh.b),
+#else
+        : w(mesh.size), trial(mesh.size), r(mesh.b), p(mesh.size), ap(mesh.size), z(mesh.size),
+#endif
+          g(mesh), t(times), cx(1/(g.hx*g.hx)), cy(1/(g.hy*g.hy)) {
 #ifdef USE_MPI
         nx = g.nx;
         ny = g.ny;
@@ -46,17 +54,18 @@ struct CpuWork {
         });
     }
 
-    void exchange(const std::vector<double> &v) {
+    template<class Vector>
+    void exchange(const Vector &v) {
 #ifdef USE_MPI
         primary([&] {
             double start = now();
-            MPI_Sendrecv(v.data(),1,g.column,g.left,10,g.halo_right.data(),ny,
+            MPI_Sendrecv(&v[0],1,g.column,g.left,10,g.halo_right.data(),ny,
                          MPI_DOUBLE,g.right,10,g.comm,MPI_STATUS_IGNORE);
-            MPI_Sendrecv(v.data()+nx-1,1,g.column,g.right,11,g.halo_left.data(),ny,
+            MPI_Sendrecv(&v[0]+nx-1,1,g.column,g.right,11,g.halo_left.data(),ny,
                          MPI_DOUBLE,g.left,11,g.comm,MPI_STATUS_IGNORE);
-            MPI_Sendrecv(v.data(),nx,MPI_DOUBLE,g.down,12,g.halo_up.data(),nx,
+            MPI_Sendrecv(&v[0],nx,MPI_DOUBLE,g.down,12,g.halo_up.data(),nx,
                          MPI_DOUBLE,g.up,12,g.comm,MPI_STATUS_IGNORE);
-            MPI_Sendrecv(v.data()+g.size-nx,nx,MPI_DOUBLE,g.up,13,g.halo_down.data(),nx,
+            MPI_Sendrecv(&v[0]+g.size-nx,nx,MPI_DOUBLE,g.up,13,g.halo_down.data(),nx,
                          MPI_DOUBLE,g.down,13,g.comm,MPI_STATUS_IGNORE);
             t.exchange += now()-start;
         });
@@ -65,7 +74,8 @@ struct CpuWork {
 #endif
     }
 
-    double value(const std::vector<double> &v, int i, int j) const {
+    template<class Vector>
+    double value(const Vector &v, int i, int j) const {
         int k = j*nx+i;
         double s = g.diag[k]*v[k];
 #ifdef USE_MPI
@@ -142,7 +152,7 @@ struct CpuWork {
         finish(part,start,rollback ? t.rollback : t.update);
     }
 
-    void accept() { w.swap(trial); }
+    void accept() { std::swap(w,trial); }
 
     void change_direction(double beta, bool restart) {
         double start = now();
@@ -170,7 +180,13 @@ struct CpuWork {
         finish(part,start,t.residual);
     }
 
-    void download(std::vector<double> &out) { out.swap(w); }
+    void download(std::vector<double> &out) {
+#if defined(USE_MPI) && !defined(TASK1_NATIVE)
+        out.assign(w,w+g.size);
+#else
+        out.swap(w);
+#endif
+    }
 };
 
 Result benchmark(Mesh &g, const Options &opt, Times &t) {

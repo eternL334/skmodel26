@@ -1,6 +1,48 @@
 #include <cuda_runtime.h>
 #include "kernels.h"
 
+__device__ double strip(double a, double b, double l, double r) {
+    double wl = fmax(0.0,fmin(b,3-l/3)-a);
+    double wr = fmax(0.0,fmin(b,3-r/3)-a);
+    return (wl+wr)*(r-l)/2;
+}
+
+__device__ double cell_area_gpu(double x, double y, double hx, double hy) {
+    double a = fmax(0.0,x-hx/2), b = fmin(3.0,x+hx/2);
+    double c = fmax(0.0,y-hy/2), d = fmin(3.0,y+hy/2);
+    if (a >= b || c >= d) return 0;
+    double l = fmax(c,fmin(d,3*(3-b)));
+    double r = fmax(c,fmin(d,3*(3-a)));
+    return strip(a,b,c,l)+strip(a,b,l,r)+strip(a,b,r,d);
+}
+
+__global__ void grid_kernel(Field f, int m, int n, int x0, int y0,
+                            double hx, double hy, bool zero) {
+    double h = fmax(hx,hy), eps = h*h;
+    for (unsigned k = blockIdx.x*blockDim.x+threadIdx.x;
+         k < (unsigned)f.size; k += blockDim.x*gridDim.x) {
+        int i = x0+k%f.nx, j = y0+k/f.nx;
+        double x = fma((double)i,hx,-1.0), y = fma((double)j,hy,-1.0);
+        double area = cell_area_gpu(x,y,hx,hy);
+        double theta = fmax(0.0,fmin(1.0,area/(hx*hy)));
+        double q = (1-theta)/(eps*eps);
+        double diag = 2*f.cx+2*f.cy+q;
+        double b = theta+q*sin(x+y);
+        if (i == 1) b += f.cx*sin(-1+y);
+        if (i == m-1) b += f.cx*sin(fma((double)m,hx,-1.0)+y);
+        if (j == 1) b += f.cy*sin(x-1);
+        if (j == n-1) b += f.cy*sin(x+fma((double)n,hy,-1.0));
+        f.diag[k] = diag;
+        f.inv[k] = 1/diag;
+        f.b[k] = zero ? 0 : b;
+    }
+}
+
+void launch_grid(Field f, int blocks, int m, int n, int x0, int y0,
+                 double hx, double hy, bool zero) {
+    grid_kernel<<<blocks,block_size>>>(f,m,n,x0,y0,hx,hy,zero);
+}
+
 __device__ double stencil(const Field &f, const double *v, int k) {
     int j = k/f.nx;
     int i = k-j*f.nx;

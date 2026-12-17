@@ -4,6 +4,17 @@
 #include <cmath>
 #include <exception>
 
+MpiWork::MpiWork(const std::vector<double> &b) {
+    buffer.allocate(b,3,6);
+    w = buffer.start(0);
+    trial = buffer.start(1);
+    r = buffer.start(2);
+    p = buffer.start(3);
+    ap = buffer.start(4);
+    z = buffer.start(5);
+    std::copy(b.begin(),b.end(),r);
+}
+
 LocalGrid::LocalGrid(int m, int n, MPI_Comm world) : M(m), N(n) {
     MPI_Comm_size(world,&processes);
     Partition part = choose_partition(M,N,processes);
@@ -30,9 +41,16 @@ LocalGrid::LocalGrid(int m, int n, MPI_Comm world) : M(m), N(n) {
     eps = h*h;
     theta.resize(size);
     q.resize(size);
+#if defined(TASK1_LAYOUT) || defined(TASK1_NATIVE)
     diag.resize(size);
     inv_diag.resize(size);
     b.resize(size);
+#else
+    b.resize(size);
+    coefficients_buffer.allocate(b,1,2);
+    diag = coefficients_buffer.start(0);
+    inv_diag = coefficients_buffer.start(1);
+#endif
     halo_left.assign(ny,0);
     halo_right.assign(ny,0);
     halo_down.assign(nx,0);
@@ -58,17 +76,17 @@ LocalGrid::~LocalGrid() {
 }
 
 namespace {
-void exchange(LocalGrid &g, const std::vector<double> &v) {
+void exchange(LocalGrid &g, const double *v) {
     PHASE_START(x_start);
-    MPI_Sendrecv(v.data(),1,g.column,g.left,10,
+    MPI_Sendrecv(v,1,g.column,g.left,10,
                  g.halo_right.data(),g.ny,MPI_DOUBLE,g.right,10,g.comm,MPI_STATUS_IGNORE);
-    MPI_Sendrecv(v.data()+g.nx-1,1,g.column,g.right,11,
+    MPI_Sendrecv(v+g.nx-1,1,g.column,g.right,11,
                  g.halo_left.data(),g.ny,MPI_DOUBLE,g.left,11,g.comm,MPI_STATUS_IGNORE);
     PHASE_END(x_start,exchange_x);
     PHASE_START(y_start);
-    MPI_Sendrecv(v.data(),g.nx,MPI_DOUBLE,g.down,12,
+    MPI_Sendrecv(v,g.nx,MPI_DOUBLE,g.down,12,
                  g.halo_up.data(),g.nx,MPI_DOUBLE,g.up,12,g.comm,MPI_STATUS_IGNORE);
-    MPI_Sendrecv(v.data()+g.size-g.nx,g.nx,MPI_DOUBLE,g.up,13,
+    MPI_Sendrecv(v+g.size-g.nx,g.nx,MPI_DOUBLE,g.up,13,
                  g.halo_down.data(),g.nx,MPI_DOUBLE,g.down,13,g.comm,MPI_STATUS_IGNORE);
     PHASE_END(y_start,exchange_y);
 }
@@ -98,11 +116,13 @@ struct LocalStencil {
         PHASE_END(reduce_start,allreduce);
     }
 
-    void prepare(const std::vector<double> &v) const {
-        once([&] { exchange(g,v); });
+    template<class Vector>
+    void prepare(const Vector &v) const {
+        once([&] { exchange(g,&v[0]); });
     }
 
-    double value(const std::vector<double> &v, int i, int j) const {
+    template<class Vector>
+    double value(const Vector &v, int i, int j) const {
         int k = j*nx+i;
         double s = g.diag[k]*v[k];
         s -= cx*(i == 0 ? g.halo_left[j] : v[k-1]);
@@ -126,7 +146,15 @@ double dot(const LocalGrid &g, const std::vector<double> &a,
 }
 
 Result solve(LocalGrid &g, double delta, int max_iter) {
+#if defined(TASK1_LAYOUT) || defined(TASK1_NATIVE)
     return solve_pcg(g,LocalStencil(g),delta,max_iter);
+#else
+    Result ans = {};
+    MpiWork a(g.b);
+    pcg_iterations(g,LocalStencil(g),delta,max_iter,ans,a.w,a.trial,a.p,a.r,a.z,a.ap);
+    ans.w.assign(a.w,a.w+g.size);
+    return ans;
+#endif
 }
 
 std::vector<double> gather_solution(const LocalGrid &g, const std::vector<double> &v,

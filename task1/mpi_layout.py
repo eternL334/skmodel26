@@ -24,7 +24,8 @@ def launch(prefix, mode, m, n, p):
            'TASK1_PIN_CPU=lowest', 'TASK1_PLACEMENT=' + prefix]
     plain = mode in ('seq', 'mpi')
     if plain:
-        cmd += [os.path.abspath(program + mode), str(m), str(n), '1e-8', prefix]
+        exe = 'mpi-native' if mode == 'mpi' else mode
+        cmd += [os.path.abspath(program + exe), str(m), str(n), '1e-8', prefix]
     else:
         binary = 'mpi-padded' if mode in ('padded', 'shifted') else 'mpi-layout'
         cmd += [os.path.abspath(program + binary), mode.split('-')[0], str(m), str(n), prefix]
